@@ -19,7 +19,6 @@ string ProcessTimer::toLower(string s) {
     return s;
 }
 
-
 string ProcessTimer::HMS(double secondsFull) {
     long long full = static_cast<long long>(secondsFull + 0.5);
     long long hours = full / 3600;
@@ -29,7 +28,6 @@ string ProcessTimer::HMS(double secondsFull) {
 }
 
 vector<DWORD> ProcessTimer::collectPids(const string& exePath) {
-    
     vector<DWORD> result;
     string targetName = toLower(getFileName(exePath));
 
@@ -61,28 +59,22 @@ vector<DWORD> ProcessTimer::collectPids(const string& exePath) {
             CloseHandle(process);
         }
     } while (Process32Next(snapshot, &pe));
+
     CloseHandle(snapshot);
     return result;
 }
 
-double ProcessTimer::getProcessTime(DWORD pid) {
-    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+double ProcessTimer::getProcessTime(HANDLE hProc) {
     if (!hProc)
         return 0.0;
 
     DWORD wait = WaitForSingleObject(hProc, INFINITE);
-    if (wait != WAIT_OBJECT_0) {
-        CloseHandle(hProc);
+    if (wait != WAIT_OBJECT_0)
         return 0.0;
-    }
 
     FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
-    if (!GetProcessTimes(hProc, &ftCreate, &ftExit, &ftKernel, &ftUser)) {
-        CloseHandle(hProc);
+    if (!GetProcessTimes(hProc, &ftCreate, &ftExit, &ftKernel, &ftUser))
         return 0.0;
-    }
-
-    CloseHandle(hProc);
 
     ULARGE_INTEGER c{}, e{};
     c.LowPart = ftCreate.dwLowDateTime;
@@ -100,9 +92,9 @@ int ProcessTimer::run(const string& exePath) {
 }
 
 int ProcessTimer::runMany(const vector<string>& exePaths) {
-    map<string, vector<DWORD>> exeToPids;
+    map<string, vector<HANDLE>> exeToHandles;
 
-    for (const string& exe : exePaths ) {
+    for (const string& exe : exePaths) {
         auto pids = collectPids(exe);
         string key = toLower(getFileName(exe));
 
@@ -111,24 +103,33 @@ int ProcessTimer::runMany(const vector<string>& exePaths) {
         }
         else {
             cout << "ѕриложение обнаружено, мониторинг времени работы запущен\n";
-            exeToPids[key].insert(exeToPids[key].end(), pids.begin(), pids.end());
+            for (DWORD pid : pids) {
+                HANDLE h = OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+                    FALSE, pid
+                );
+                if (h)
+                    exeToHandles[key].push_back(h);
+            }
         }
     }
 
-    if (exeToPids.empty()) {
+    if (exeToHandles.empty()) {
         cout << "Ќи одного из указанных приложений сейчас не запущено\n";
         return 0;
     }
 
-    for (const auto& pair : exeToPids) {
+    for (const auto& pair : exeToHandles) {
         const string& exeName = pair.first;
-        const vector<DWORD>& pids = pair.second;
+        const vector<HANDLE>& handles = pair.second;
 
         double maxSeconds = 0.0;
         bool anyMeasured = false;
 
-        for (DWORD pid : pids) {
-            double life = getProcessTime(pid);
+        for (HANDLE hProc : handles) {
+            double life = getProcessTime(hProc);
+            CloseHandle(hProc);
+
             if (life > 0.0) {
                 anyMeasured = true;
                 if (life > maxSeconds)
@@ -138,12 +139,10 @@ int ProcessTimer::runMany(const vector<string>& exePaths) {
 
         if (anyMeasured) {
             cout << "ѕриложение \"" << exeName << "\" работало ";
-            cout << HMS(maxSeconds);
-            cout << "\n";
+            cout << HMS(maxSeconds) << "\n";
         }
         else {
-            cout << "Ќе удалось измерить врем€ дл€ приложени€ \""
-                << exeName << "\"\n";
+            cout << "Ќе удалось измерить врем€ дл€ приложени€ \"" << exeName << "\"\n";
         }
     }
     return 0;

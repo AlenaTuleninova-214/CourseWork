@@ -15,5 +15,5 @@ public:
 
 private:
     vector<DWORD> collectPids(const string& exePath);
-    double getProcessTime(DWORD pid);
+    double getProcessTime(HANDLE hProc);
 };
